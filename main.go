@@ -55,6 +55,40 @@ func daemonize(wd string) {
 // unexpected disconnect), false if it should exit cleanly.
 func eventLoop(disp *dispatcher, conn *Conn, sigCh <-chan os.Signal, log *slog.Logger) bool {
 	shutdownReason := ShutdownNone
+
+	// The poll runs only while two or more outputs are on (see PollHandler):
+	// with a single one the ticker does not exist and tick stays nil, which
+	// select never picks.
+	var ticker *time.Ticker
+	var tick <-chan time.Time
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
+	updatePolling := func() {
+		if disp.pollEvery <= 0 || !disp.polls() {
+			return
+		}
+		n, err := conn.ActiveOutputs()
+		if err != nil {
+			log.Error("get_outputs failed", "error", err)
+			return
+		}
+		switch {
+		case n >= 2 && ticker == nil:
+			ticker = time.NewTicker(disp.pollEvery)
+			tick = ticker.C
+			log.Info("two or more outputs on, polling the layout",
+				"outputs", n, "every", disp.pollEvery)
+		case n < 2 && ticker != nil:
+			ticker.Stop()
+			ticker, tick = nil, nil
+			log.Info("fewer than two outputs on, polling stopped", "outputs", n)
+		}
+	}
+	updatePolling()
+
 	for {
 		select {
 		case ev, ok := <-conn.eventCh:
@@ -66,6 +100,9 @@ func eventLoop(disp *dispatcher, conn *Conn, sigCh <-chan os.Signal, log *slog.L
 			case WindowEvent:
 				log.Debug("EVENT", "change", e.Info.Change)
 				disp.dispatch(conn, e.Info)
+			case OutputEvent:
+				log.Debug("OUTPUT")
+				updatePolling()
 			case BindingEvent:
 				log.Debug("BINDING", "command", e.Command)
 				disp.dispatchBinding(conn, e.Command)
@@ -77,6 +114,8 @@ func eventLoop(disp *dispatcher, conn *Conn, sigCh <-chan os.Signal, log *slog.L
 				}
 				// ShutdownRestart: keep looping until the socket closes.
 			}
+		case <-tick:
+			disp.dispatchPoll(conn)
 		case sig := <-sigCh:
 			log.Info("Signal received, shutting down", "signal", sig)
 			return false
@@ -136,6 +175,7 @@ var longFlagNames = map[string]bool{
 	"stack-min-height": true,
 	"firefox-rules":    true,
 	"stderr":           true,
+	"poll-interval":    true,
 }
 
 // usageWithDoubleDash returns a flag.Usage replacement that fixes up the
@@ -194,6 +234,7 @@ func main() {
 		expose         bool
 		scatter        bool
 		toStderr       bool
+		pollInterval   time.Duration
 		splitRatio     int
 		tabMinWidth    int
 		stackMinHeight int
@@ -241,6 +282,10 @@ func main() {
 			"Requires --autotiling")
 	flag.StringVar(&firefoxRules, "firefox-rules", defaultFirefoxRules,
 		"Path to the Firefox title rules file (empty: feature disabled)")
+	flag.DurationVar(&pollInterval, "poll-interval", time.Second,
+		"How often the workspace names are checked while two or more outputs "+
+			"are on, to catch a floating window dragged onto another output: "+
+			"Sway does not report it (0 disables)")
 	flag.BoolVar(&toStderr, "stderr", false,
 		"Log to stderr instead of the system log")
 
@@ -265,6 +310,11 @@ func main() {
 	if tabMinWidth < 0 || stackMinHeight < 0 {
 		fmt.Fprintf(os.Stderr,
 			"swayvane: --tab-min-width and --stack-min-height cannot be negative\n")
+		os.Exit(2)
+	}
+
+	if pollInterval < 0 {
+		fmt.Fprintf(os.Stderr, "swayvane: --poll-interval cannot be negative\n")
 		os.Exit(2)
 	}
 
@@ -378,6 +428,7 @@ func main() {
 
 	handlers = append(handlers, newIconHandler(conf))
 	disp := newDispatcher(log, handlers...)
+	disp.pollEvery = pollInterval
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)

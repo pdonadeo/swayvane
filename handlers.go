@@ -3,6 +3,7 @@ package main
 import (
 	"log/slog"
 	"runtime/debug"
+	"time"
 )
 
 // ── Handler interface ─────────────────────────────────────────────────────────
@@ -35,6 +36,17 @@ type BindingHandler interface {
 // previous run left halfway.
 type ConnectHandler interface {
 	HandleConnect(ctx *WindowContext) error
+}
+
+// PollHandler is implemented by handlers that must look at the layout every
+// now and then, besides the events: Sway changes some things without telling
+// anyone. A floating window dragged onto another output lands on that
+// output's workspace and no event at all reports it (container_floating_move_to
+// in sway/tree/container.c). It only happens with two or more outputs, so the
+// daemon polls only while that many are on. ctx.Info carries no window:
+// Info.Change is WinUnknown.
+type PollHandler interface {
+	HandlePoll(ctx *WindowContext) error
 }
 
 // ── Per-event context ─────────────────────────────────────────────────────────
@@ -115,6 +127,9 @@ func (c *WindowContext) Socket() string { return c.conn.sock.RemoteAddr().String
 type dispatcher struct {
 	handlers []WindowHandler
 	log      *slog.Logger
+	// pollEvery is how often the PollHandlers are called while two or more
+	// outputs are on; 0 never.
+	pollEvery time.Duration
 }
 
 func newDispatcher(log *slog.Logger, handlers ...WindowHandler) *dispatcher {
@@ -139,6 +154,25 @@ func (d *dispatcher) dispatchBinding(conn *Conn, command string) {
 	}
 }
 
+func (d *dispatcher) dispatchPoll(conn *Conn) {
+	ctx := &WindowContext{Info: WindowEventInfo{Change: WinUnknown}, conn: conn}
+	for _, h := range d.handlers {
+		if ph, ok := h.(PollHandler); ok {
+			d.runOne(h, ctx, ph.HandlePoll)
+		}
+	}
+}
+
+// polls tells whether any handler wants to be polled.
+func (d *dispatcher) polls() bool {
+	for _, h := range d.handlers {
+		if _, ok := h.(PollHandler); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *dispatcher) dispatchConnect(conn *Conn) {
 	ctx := &WindowContext{Info: WindowEventInfo{Change: WinUnknown}, conn: conn}
 	for _, h := range d.handlers {
@@ -151,6 +185,10 @@ func (d *dispatcher) dispatchConnect(conn *Conn) {
 // subscriptions lists the Sway events the registered handlers need.
 func (d *dispatcher) subscriptions() []string {
 	events := []string{"window", "shutdown"}
+	if d.pollEvery > 0 && d.polls() {
+		// To know when the outputs become two or more, or go back to one.
+		events = append(events, "output")
+	}
 	for _, h := range d.handlers {
 		if _, ok := h.(BindingHandler); ok {
 			return append(events, "binding")

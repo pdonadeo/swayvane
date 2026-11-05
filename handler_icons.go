@@ -136,7 +136,15 @@ func (h *iconHandler) HandleWindow(ctx *WindowContext) error {
 	default:
 		return nil
 	}
+	return h.renameAll(ctx)
+}
 
+// HandlePoll catches the floating windows dragged onto another output, which
+// change workspace without any event (see PollHandler). Nothing is sent when
+// every name is already right.
+func (h *iconHandler) HandlePoll(ctx *WindowContext) error { return h.renameAll(ctx) }
+
+func (h *iconHandler) renameAll(ctx *WindowContext) error {
 	tree, err := ctx.Tree()
 	if err != nil {
 		return fmt.Errorf("get_tree: %w", err)

@@ -49,6 +49,11 @@ haven't been ported to native Wayland) fall back to their own class (or
 instance, if class isn't set) in lowercase — see below for why the two
 differ.
 
+With two or more monitors, dragging a floating window onto another monitor
+moves it to that monitor's workspace without Sway telling anyone, so
+`swayvane` also checks the names once a second while more than one monitor is
+on (see `--poll-interval`).
+
 The program runs quietly in the background and does not require any
 interaction once it's set up.
 
@@ -382,6 +387,7 @@ Available command-line options:
 | `--tab-min-width` | Smallest width, in pixels, a new window may get out of a horizontal split; below it the container is made tabbed instead (default: 500; 0 disables). Requires `--autotiling`. |
 | `--stack-min-height` | The same for a vertical split, where the container is stacked instead (default: 300; 0 disables). Requires `--autotiling`. |
 | `--firefox-rules` | Path to a specific Firefox title rules file; pass an empty value to disable the feature even when the file exists. |
+| `--poll-interval` | How often the workspace names are checked while two or more monitors are on (default: `1s`; `0` disables). Sway says nothing when you drag a floating window onto another monitor, so without this check its icon would stay on the old workspace until the next event. |
 | `--stderr`        | Log to stderr instead of the system log, handy when running in the foreground. |
 | `--version`       | Print the program's version and exit.                                |
 | `-u`, `--uniq`    | Accepted for backwards compatibility, but currently has no effect (consecutive duplicate icons are always collapsed). |

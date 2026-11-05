@@ -21,6 +21,7 @@ const eventBit = uint32(1 << 31)
 const (
 	msgCommand   = uint32(0)
 	msgSubscribe = uint32(2)
+	msgOutputs   = uint32(3)
 	msgTree      = uint32(4)
 	msgConfig    = uint32(9)
 )
@@ -122,11 +123,17 @@ type Event interface{ isEvent() }
 type WindowEvent struct{ Info WindowEventInfo }
 type ShutdownEvent struct{ Reason ShutdownReason }
 
+// OutputEvent reports that the outputs have changed: one plugged in or
+// unplugged, turned on or off. Sway says nothing more, get_outputs tells the
+// rest.
+type OutputEvent struct{}
+
 // BindingEvent reports a key binding Sway has just run, with the command as
 // written in the configuration.
 type BindingEvent struct{ Command string }
 
 func (WindowEvent) isEvent()   {}
+func (OutputEvent) isEvent()   {}
 func (ShutdownEvent) isEvent() {}
 func (BindingEvent) isEvent()  {}
 
@@ -331,6 +338,28 @@ func (c *Conn) GetTree() (Node, error) {
 	return node, nil
 }
 
+// ActiveOutputs returns how many outputs are turned on: the ones a workspace
+// can be shown on.
+func (c *Conn) ActiveOutputs() (int, error) {
+	data, err := c.sendCmd(msgOutputs, "")
+	if err != nil {
+		return 0, err
+	}
+	var outputs []struct {
+		Active bool `json:"active"`
+	}
+	if err := json.Unmarshal(data, &outputs); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, o := range outputs {
+		if o.Active {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // GetConfig returns the text of the main configuration file as Sway last
 // loaded it: the files it includes are not in it.
 func (c *Conn) GetConfig() (string, error) {
@@ -361,6 +390,9 @@ func (c *Conn) Command(cmd string) ([]CommandOutcome, error) {
 
 func parseEvent(ty uint32, payload []byte) (Event, error) {
 	switch ty & ^eventBit {
+	case 1: // output
+		return OutputEvent{}, nil
+
 	case 3: // window
 		var raw struct {
 			Change    string `json:"change"`
