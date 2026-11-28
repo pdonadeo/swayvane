@@ -1,44 +1,44 @@
 #!/bin/bash
-# Gira da solo le clip del README (assets/demo/*.webp), una dopo l'altra, e
-# registra ognuna nel suo file con ~/.local/bin/screencast.fish, nella home:
-# <data>_<ora>_<clip>.mp4. Le clip si convertono poi in WebP con ffmpeg
-# (1280×720, 20 fps, qualità 75, loop infinito).
+# Plays the README clips (assets/demo/*.webp) on its own, one after the other,
+# and records each one to its own file with ~/.local/bin/screencast.fish, in
+# the home directory: <date>_<time>_<clip>.mp4. The clips are then converted to
+# WebP with ffmpeg (1280×720, 20 fps, quality 75, endless loop).
 #
-#   scripts/screencast.sh             tutte le clip tranne la 6 (1 2 3 4 5a 5b)
-#   scripts/screencast.sh 4 5a        solo quelle, nell'ordine dato
-#   scripts/screencast.sh 6           la clip facoltativa delle regole di Firefox
-#   NO_REC=1 scripts/screencast.sh 2  prova senza registrare
+#   scripts/screencast.sh             every clip but 6 (1 2 3 4 5a 5b)
+#   scripts/screencast.sh 4 5a        only those, in the order given
+#   scripts/screencast.sh 6           the optional clip of the Firefox rules
+#   NO_REC=1 scripts/screencast.sh 2  dry run, without recording
 #
-# È legato alla configurazione dell'autore: screencast.fish va usato in una
-# versione senza dialoghi, che parte con i valori dell'ultima volta e la nota
-# del nome del file in $SCREENCAST_NOTE e, lanciato di nuovo, ferma e salva;
-# le applicazioni delle clip si aprono con i tasti Super+F5…F10 della sua
-# configurazione di Sway.
+# It is tied to the author's setup: screencast.fish must be a version without
+# dialogs, which starts with the last values used, takes the note for the file
+# name from $SCREENCAST_NOTE and, run again, stops and saves; the applications
+# of the clips are opened with the Super+F5…F10 keys of the author's Sway
+# configuration.
 #
-# I tasti passano da ydotool, cioè da una tastiera e un mouse virtuali visti dal
-# kernel: Sway li tratta come veri e l'overlay dei tasti li mostra. Mentre gira
-# non toccare mouse e tastiera; Ctrl+C nel terminale la interrompe e rimette a
-# posto quello che ha cambiato (non disturbare, overlay).
+# The keys go through ydotool, that is a virtual keyboard and mouse seen by the
+# kernel: Sway treats them as real ones and the key overlay shows them. While
+# it runs, keep your hands off the mouse and keyboard; Ctrl+C in the terminal
+# stops it and puts back what it changed (do not disturb, overlay).
 #
-# Non tocca la configurazione: tasti, icone e regola di Firefox devono essere già
-# pronti. I messaggi vanno anche nel journal, perché lo
-# script può partire da Sway senza terminale: journalctl -t screencast.
+# It does not touch the configuration: keys, icons and the Firefox rule must
+# already be in place. The messages also go to the journal, because the script
+# may be started from Sway without a terminal: journalctl -t screencast.
 #
-# Le finestre aperte restano sui workspace 7, 8 e 9 (6 per la clip 6), che
-# all'inizio devono essere vuoti: alla fine vengono chiuse.
+# The windows it opens stay on workspaces 7, 8 and 9 (6 for clip 6), which
+# must be empty at the start: they are closed at the end.
 
 set -Eeuo pipefail
 
-BETWEEN=5      # secondi di pausa fra una clip e l'altra
-STILL=1.5      # secondi fermi all'inizio e alla fine di ogni clip, per tagliare
-OVERLAY_TTL=3  # l'overlay tiene un tasto per 2 s: aspetta che si svuoti
+BETWEEN=5      # seconds of pause between one clip and the next
+STILL=1.5      # seconds standing still at the start and end of each clip, for trimming
+OVERLAY_TTL=3  # the overlay keeps a key for 2 s: wait for it to empty
 
 RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 export YDOTOOL_SOCKET=$RUNTIME/.ydotool_socket
 SCATTER_JSON=$RUNTIME/swayvane/scatter.json
 OVERLAY_SCRIPT=$HOME/.config/sway/scripts/display_keystrokes.sh
 SCREENCAST=$HOME/.local/bin/screencast.fish
-GSR_RUNDIR=$RUNTIME/screencast   # lo stato che scrive screencast.fish
+GSR_RUNDIR=$RUNTIME/screencast   # the state written by screencast.fish
 
 PHOTOCRAFT=ai.storyteller.photocraft
 YAZI=io.github.yazi-rs
@@ -47,9 +47,9 @@ FIREFOX_RE='^(firefox|org\.mozilla\.firefox)$'
 log() { printf '\e[1;33m[screencast]\e[0m %s\n' "$*" >&2; logger -t screencast -- "$*"; }
 die() { printf '\e[1;31m[screencast]\e[0m %s\n' "$*" >&2; logger -t screencast -p user.err -- "$*"; exit 1; }
 
-# ── Tasti ─────────────────────────────────────────────────────────────────────
+# ── Keys ──────────────────────────────────────────────────────────────────────
 
-# Codici dei tasti (linux/input-event-codes.h) che servono alle clip.
+# Key codes (linux/input-event-codes.h) the clips need.
 declare -A KC=(
     [super]=125 [shift]=42 [ctrl]=29 [alt]=56
     [left]=105 [right]=106 [up]=103 [down]=108 [enter]=28 [space]=57
@@ -58,16 +58,16 @@ declare -A KC=(
     [f1]=59 [f2]=60 [f3]=61 [f4]=62 [f5]=63 [f6]=64 [f7]=65 [f8]=66 [f9]=67 [f10]=68
 )
 
-ydo() { ydotool "$@" > /dev/null || die "ydotool $1 non è andato: ydotoold risponde?"; }
+ydo() { ydotool "$@" > /dev/null || die "ydotool $1 failed: is ydotoold answering?"; }
 
-# key Super+Shift+h: preme i tasti nell'ordine e li rilascia al contrario.
+# key Super+Shift+h: presses the keys in order and releases them in reverse.
 key() {
     local -a parts down=() up=()
     local p c
     IFS=+ read -ra parts <<< "$1"
     for p in "${parts[@]}"; do
         c=${KC[${p,,}]:-}
-        [[ -n $c ]] || die "tasto sconosciuto: $p"
+        [[ -n $c ]] || die "unknown key: $p"
         down+=("$c:1")
         up=("$c:0" "${up[@]}")
     done
@@ -76,11 +76,11 @@ key() {
 
 release_modifiers() { ydotool key 125:0 42:0 29:0 56:0 > /dev/null 2>&1 || true; }
 
-# ── Albero di Sway ────────────────────────────────────────────────────────────
+# ── Sway tree ─────────────────────────────────────────────────────────────────
 
 tree() { swaymsg -t get_tree; }
 
-# Le finestre del workspace numero $1, una per riga: "app_id id".
+# The windows on workspace number $1, one per line: "app_id id".
 windows_on() {
     tree | jq -r --arg n "$1" '
         .. | objects | select(.type == "workspace" and (.name | test("^" + $n + "(:|$)")))
@@ -90,7 +90,7 @@ windows_on() {
 
 focused_app() { tree | jq -r 'first(.. | objects | select(.focused == true)) | .app_id // ""'; }
 
-# rect APP: "x y larghezza altezza" della prima finestra con quell'app_id.
+# rect APP: "x y width height" of the first window with that app_id.
 rect() {
     tree | jq -r --arg a "$1" '
         first(.. | objects | select(.app_id? == $a)) | .rect | "\(.x) \(.y) \(.width) \(.height)"'
@@ -100,36 +100,36 @@ center() { local x y w h; read -r x y w h < <(rect "$1"); echo "$((x + w / 2)) $
 
 con_id() { tree | jq -r --arg a "$1" 'first(.. | objects | select(.app_id? == $a)) | .id'; }
 
-# wait_focus APP: aspetta che la finestra appena aperta prenda il focus.
+# wait_focus APP: waits for the window just opened to take the focus.
 wait_focus() {
     local i
     for ((i = 0; i < 150; i++)); do
         [[ $(focused_app) == "$1" ]] && { sleep 0.4; return; }
         sleep 0.1
     done
-    die "$1 non si è aperta (o non ha preso il focus) entro 15 secondi"
+    die "$1 did not open (or did not take the focus) within 15 seconds"
 }
 
-# open KEY APP: il tasto che apre APP, poi aspetta che sia a fuoco.
+# open KEY APP: the key that opens APP, then waits for it to have the focus.
 open() { key "$1"; wait_focus "$2"; }
 
-# L'editor (avim, su handler_scatter.go) si apre con neo-tree a sinistra, che
-# Spazio e chiude.
+# The editor (avim, on handler_scatter.go) opens with neo-tree on the left,
+# which Space e closes.
 open_vim() { open Super+F9 vim; sleep 0.5; key Space; key e; sleep 0.3; }
 
-# E si chiude con Spazio Q: un kill chiuderebbe il terminale sotto a nvim, che
-# lascerebbe il file di swap e il suo avviso alla volta dopo.
+# And it is closed with Space Q: a kill would close the terminal under nvim,
+# which would leave the swap file, and its warning, for the next time.
 close_vim() { key Space; key Shift+q; }
 
 goto_ws() { swaymsg -q "workspace number $1"; sleep 0.3; }
 
-# fresh N: chiude le finestre aperte dallo script sul workspace N.
+# fresh N: closes the windows the script opened on workspace N.
 fresh() {
     local i id
     [[ -z $(windows_on "$1") ]] && return
-    # yazi gira in ghostty, che a un kill chiede conferma prima di chiudere un
-    # terminale con un programma attivo: lo si chiude da dentro, con q. Lo
-    # stesso per avim, con Spazio Q.
+    # yazi runs in ghostty, which on a kill asks for confirmation before closing
+    # a terminal with a program running in it: it is closed from inside, with q.
+    # The same goes for avim, with Space Q.
     for id in $(windows_on "$1" | awk -v a="$YAZI" '$1 == a { print $2 }'); do
         swaymsg -q "[con_id=$id] focus"; sleep 0.3
         key q
@@ -143,17 +143,17 @@ fresh() {
         [[ -z $(windows_on "$1") ]] && return
         sleep 0.1
     done
-    die "sul workspace $1 qualcosa non si chiude (una finestra di dialogo?)"
+    die "something on workspace $1 does not close (a dialog?)"
 }
 
-# ── Puntatore ─────────────────────────────────────────────────────────────────
+# ── Pointer ───────────────────────────────────────────────────────────────────
 
 CX=960 CY=540
 
 pointer_set() { CX=$1 CY=$2; swaymsg -q "seat - cursor set $CX $CY"; }
 
-# glide X Y [ms]: porta il puntatore in X,Y con un movimento morbido (accelera
-# e rallenta), a passi di `seat cursor set`, che è preciso al pixel.
+# glide X Y [ms]: moves the pointer to X,Y smoothly (speeding up and slowing
+# down), in steps of `seat cursor set`, which is exact to the pixel.
 glide() {
     local steps=40 x y
     local pause
@@ -169,27 +169,27 @@ glide() {
 
 glide_to() { local x y; read -r x y < <(center "$1"); glide "$x" "$y" "${2:-800}"; }
 
-# Un movimento vero di un pixel avanti e indietro: `seat cursor set` sposta il
-# puntatore ma non fa scattare focus_follows_mouse, un evento del mouse sì.
+# A real one-pixel move back and forth: `seat cursor set` moves the pointer
+# but does not trigger focus_follows_mouse, while a mouse event does.
 nudge() { ydo mousemove -- 1 0; ydo mousemove -- -1 0; }
 
 click() { ydo click 0xC0; }
 
-# ── Registrazione ─────────────────────────────────────────────────────────────
+# ── Recording ─────────────────────────────────────────────────────────────────
 
-# screencast.fish suona il conto alla rovescia, lancia gpu-screen-recorder
-# staccato ed esce; lanciato mentre registra, lo ferma. Qui si aspetta che il
-# processo compaia e, alla fine, che sparisca: il file è chiuso solo allora.
+# screencast.fish plays the countdown, starts gpu-screen-recorder detached and
+# exits; run while it is recording, it stops it. Here we wait for the process
+# to show up and, at the end, to go away: only then is the file closed.
 
 GSR_PID=''
 
-# Il registratore, non le interrogazioni come --list-capture-options che
-# screencast.fish lancia prima di partire: è quello con il file di uscita.
-# Sulla riga di comando completa, perché il nome del processo è troncato.
+# The recorder, not the queries like --list-capture-options that
+# screencast.fish runs before starting: it is the one with the output file.
+# On the full command line, because the process name is truncated.
 gsr_pid() { pgrep --uid "$(id -u)" --full '^gpu-screen-recorder .* -o ' | head -n 1 || true; }
 
-# Un processo terminato resta zombie finché bash non lo raccoglie, e kill -0 lo
-# darebbe ancora per vivo.
+# A process that has ended stays a zombie until bash reaps it, and kill -0
+# would still report it as alive.
 alive() { local st; st=$(ps -o stat= -p "$1" 2> /dev/null) && [[ $st != Z* ]]; }
 
 rec_start() {
@@ -203,7 +203,7 @@ rec_start() {
         sleep 0.1
     done
     GSR_PID=$(gsr_pid)
-    [[ -n $GSR_PID ]] || die "gpu-screen-recorder non è partito (guarda le notifiche e ~/.local/state/screencast/gsr.log)"
+    [[ -n $GSR_PID ]] || die "gpu-screen-recorder did not start (see the notifications and ~/.local/state/screencast/gsr.log)"
 }
 
 rec_stop() {
@@ -215,19 +215,19 @@ rec_stop() {
         kill -0 "$GSR_PID" 2> /dev/null || break
         sleep 0.1
     done
-    kill -0 "$GSR_PID" 2> /dev/null && die "gpu-screen-recorder non si ferma (pid $GSR_PID)"
+    kill -0 "$GSR_PID" 2> /dev/null && die "gpu-screen-recorder does not stop (pid $GSR_PID)"
     GSR_PID=''
-    log "salvata: ${out:-?}"
+    log "saved: ${out:-?}"
 }
 
-# ── Inizio e fine di una clip ─────────────────────────────────────────────────
+# ── Start and end of a clip ───────────────────────────────────────────────────
 
 clip_begin() {
     sleep "$OVERLAY_TTL"
     if [[ -n ${NO_REC:-} ]]; then
-        log "clip $1 (prova, non registro)"
+        log "clip $1 (dry run, not recording)"
     else
-        log "clip $1: registro"
+        log "clip $1: recording"
         rec_start "$1"
     fi
     sleep "$STILL"
@@ -238,9 +238,9 @@ clip_end() {
     rec_stop
 }
 
-# ── Le clip ───────────────────────────────────────────────────────────────────
+# ── The clips ─────────────────────────────────────────────────────────────────
 
-clip_1() { # icons.webp: la barra che cambia mentre apri e chiudi app
+clip_1() { # icons.webp: the bar changing as apps are opened and closed
     fresh 7; fresh 8; goto_ws 7
     clip_begin icons
     open Super+Shift+h htop;     sleep 1
@@ -250,12 +250,12 @@ clip_1() { # icons.webp: la barra che cambia mentre apri e chiudi app
     open Super+F10 $PHOTOCRAFT;  sleep 2
     open Super+Shift+f $YAZI;    sleep 1
     key Super+7;                 sleep 0.8
-    [[ $(focused_app) == lazygit ]] || die "sul 7 il focus non è su lazygit"
+    [[ $(focused_app) == lazygit ]] || die "on 7 the focus is not on lazygit"
     key Alt+F4;                  sleep 1.5
     clip_end
 }
 
-clip_2() { # autotiling.webp: 30% del lato lungo, tab invece di una fettina
+clip_2() { # autotiling.webp: 30% of the longer side, a tab instead of a sliver
     fresh 7; goto_ws 7
     clip_begin autotiling
     open Super+Shift+h htop;     sleep 1
@@ -266,7 +266,7 @@ clip_2() { # autotiling.webp: 30% del lato lungo, tab invece di una fettina
     clip_end
 }
 
-# htop | mc / cava sul 7, focus su cava: lo stato finale della clip 2.
+# htop | mc / cava on 7, focus on cava: the final state of clip 2.
 setup_3() {
     local apps
     apps=$(windows_on 7 | cut -d' ' -f1 | sort | tr '\n' ' ')
@@ -291,7 +291,7 @@ clip_3() { # maximize.webp
     clip_end
 }
 
-clip_4() { # expose.webp: il giro due volte, così finisce come comincia
+clip_4() { # expose.webp: the round twice, so it ends the way it starts
     local x y w h
     fresh 8; goto_ws 8
     open Super+F10 $PHOTOCRAFT;  sleep 2
@@ -301,9 +301,9 @@ clip_4() { # expose.webp: il giro due volte, così finisce come comincia
     open Super+F7 lazygit
     key Super+Left;              sleep 0.3
     key Super+Left;              sleep 0.5
-    [[ $(focused_app) == htop ]] || die "sull'8 il tab a fuoco non è htop"
+    [[ $(focused_app) == htop ]] || die "on 8 the focused tab is not htop"
     read -r x y w h < <(rect htop)
-    pointer_set $((x + w / 2)) $((y + h / 6))   # nella colonna, dove andrà htop
+    pointer_set $((x + w / 2)) $((y + h / 6))   # in the column, where htop will go
 
     clip_begin expose
     sleep 1
@@ -316,9 +316,9 @@ clip_4() { # expose.webp: il giro due volte, così finisce come comincia
     clip_end
 }
 
-# Sei finestre sul 9, tre visibili e tre nascoste: a sinistra tab
-# PhotoCraft/vim, in alto a destra stack htop/lazygit, in basso tab mc/cava.
-# Focus e puntatore su lazygit.
+# Six windows on 9, three visible and three hidden: on the left tabs
+# PhotoCraft/vim, top right a stack htop/lazygit, bottom right tabs mc/cava.
+# Focus and pointer on lazygit.
 setup_5() {
     local x y
     if [[ $(windows_on 9 | wc -l) -eq 6 ]]; then
@@ -335,13 +335,13 @@ setup_5() {
         key Super+Left;              sleep 0.5
         open_vim
         key Super+Right;             sleep 0.5
-        [[ $(focused_app) == lazygit ]] || die "sul 9 il focus non è su lazygit"
+        [[ $(focused_app) == lazygit ]] || die "on 9 the focus is not on lazygit"
     fi
     read -r x y < <(center lazygit)
     pointer_set "$x" "$y"
 }
 
-clip_5a() { # scatter.webp: clic su htop, poi il numero di lazygit
+clip_5a() { # scatter.webp: a click on htop, then the number of lazygit
     local n
     setup_5
     clip_begin scatter
@@ -354,10 +354,10 @@ clip_5a() { # scatter.webp: clic su htop, poi il numero di lazygit
     click;                       sleep 1.5
     key Super+F3;                sleep 1.5
     n=$(jq --arg id "$(con_id lazygit)" '[.decor[].id | tostring] | index($id) + 1' "$SCATTER_JSON")
-    ((n >= 1 && n <= 9)) || die "non trovo il numero di lazygit in $SCATTER_JSON"
+    ((n >= 1 && n <= 9)) || die "cannot find the number of lazygit in $SCATTER_JSON"
     key "$n";                    sleep 1.5
     clip_end
-    read -r CX CY < <(center lazygit)   # lo scatter ci ha portato il puntatore
+    read -r CX CY < <(center lazygit)   # the scatter has moved the pointer there
 }
 
 clip_5b() { # scatter-grid.webp
@@ -369,12 +369,12 @@ clip_5b() { # scatter-grid.webp
     clip_end
 }
 
-clip_6() { # firefox-rules.webp: la regola sul titolo deve essere già nel file
+clip_6() { # firefox-rules.webp: the rule on the title must already be in the file
     local ff
     ff=$(tree | jq -r --arg re "$FIREFOX_RE" '
         .. | objects | select(.type == "workspace" and (.name | test("^2(:|$)")))
         | first(.. | objects | select(.app_id? // "" | test($re))) | .id')
-    [[ -n $ff ]] || die "non c'è Firefox sul workspace 2"
+    [[ -n $ff ]] || die "no Firefox on workspace 2"
     fresh 6
     goto_ws 2
     swaymsg -q "[con_id=$ff] focus"; sleep 0.5
@@ -387,13 +387,13 @@ clip_6() { # firefox-rules.webp: la regola sul titolo deve essere già nel file
     key Enter
     local i
     for ((i = 0; i < 150; i++)); do [[ -n $(windows_on 6) ]] && break; sleep 0.1; done
-    [[ -n $(windows_on 6) ]] || log "la finestra non è arrivata sul 6: controlla la regola"
+    [[ -n $(windows_on 6) ]] || log "the window did not reach 6: check the rule"
     sleep 2
     clip_end
     fresh 6
 }
 
-# ── Preparazione e pulizia ────────────────────────────────────────────────────
+# ── Setup and cleanup ─────────────────────────────────────────────────────────
 
 YDO_PID='' OVERLAY_STARTED='' DND_WAS='' START_WS=''
 
@@ -405,7 +405,7 @@ cleanup() {
         local n
         for n in "${WORKSPACES[@]}"; do fresh "$n" || true; done
     else
-        log "interrotto: le finestre restano sui workspace ${WORKSPACES[*]}"
+        log "interrupted: the windows stay on workspaces ${WORKSPACES[*]}"
     fi
     [[ -n $OVERLAY_STARTED ]] && "$OVERLAY_SCRIPT"
     [[ $DND_WAS == false ]] && swaync-client --dnd-off > /dev/null
@@ -414,7 +414,7 @@ cleanup() {
     exit $rc
 }
 
-# I workspace che ogni clip usa.
+# The workspaces each clip uses.
 declare -A CLIP_WS=([1]="7 8" [2]=7 [3]=7 [4]=8 [5a]=9 [5b]=9 [6]=6)
 
 main() {
@@ -425,36 +425,36 @@ main() {
     local -a ws
     WORKSPACES=()
     for c in "${clips[@]}"; do
-        [[ -n ${CLIP_WS[$c]:-} ]] || die "clip sconosciuta: $c (valide: 1 2 3 4 5a 5b 6)"
+        [[ -n ${CLIP_WS[$c]:-} ]] || die "unknown clip: $c (valid: 1 2 3 4 5a 5b 6)"
         read -ra ws <<< "${CLIP_WS[$c]}"
         WORKSPACES+=("${ws[@]}")
     done
     mapfile -t WORKSPACES < <(printf '%s\n' "${WORKSPACES[@]}" | sort -u)
 
     for c in ydotool ydotoold jq swaync-client "$SCREENCAST"; do
-        command -v $c > /dev/null || die "manca $c"
+        command -v $c > /dev/null || die "missing $c"
     done
-    pgrep -x swayvane > /dev/null || die "swayvane non sta girando"
+    pgrep -x swayvane > /dev/null || die "swayvane is not running"
     [[ -n ${NO_REC:-} || -z $(gsr_pid) ]] \
-        || die "gpu-screen-recorder sta già registrando: fermalo prima (lo script lo avvia e lo ferma a ogni clip)"
+        || die "gpu-screen-recorder is already recording: stop it first (the script starts and stops it for each clip)"
     for c in "${WORKSPACES[@]}"; do
-        [[ -z $(windows_on "$c") ]] || die "il workspace $c deve essere vuoto"
+        [[ -z $(windows_on "$c") ]] || die "workspace $c must be empty"
     done
 
     START_WS=$(swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | .num')
     trap cleanup EXIT
     trap 'exit 130' INT TERM
-    # Con set -e un comando che fallisce chiude lo script senza dire niente.
-    trap 'log "errore alla riga $LINENO: $BASH_COMMAND"' ERR
+    # With set -e a failing command ends the script without a word.
+    trap 'log "error at line $LINENO: $BASH_COMMAND"' ERR
 
     if ! pgrep -u "$(id -u)" -x ydotoold > /dev/null; then
-        rm -f "$YDOTOOL_SOCKET"   # ydotoold non lo toglie quando viene ucciso
+        rm -f "$YDOTOOL_SOCKET"   # ydotoold does not remove it when killed
         ydotoold --socket-path="$YDOTOOL_SOCKET" --socket-own="$(id -u):$(id -g)" > /dev/null 2>&1 &
         YDO_PID=$!
-        sleep 1.5   # Sway deve accorgersi dei dispositivi nuovi
+        sleep 1.5   # Sway needs to notice the new devices
     fi
     ydotool mousemove -- 0 0 > /dev/null 2>&1 \
-        || die "ydotool non riesce a parlare con ydotoold ($YDOTOOL_SOCKET)"
+        || die "ydotool cannot talk to ydotoold ($YDOTOOL_SOCKET)"
     DND_WAS=$(swaync-client --get-dnd)
     swaync-client --dnd-on > /dev/null
     if ! pgrep -x wl-showkeys > /dev/null; then
@@ -462,21 +462,21 @@ main() {
         OVERLAY_STARTED=1
     fi
 
-    log "clip: ${clips[*]} — non toccare mouse e tastiera"
+    log "clips: ${clips[*]} — hands off the mouse and keyboard"
     for ((i = 0; i < ${#clips[@]}; i++)); do
         c=${clips[i]}
         ((i == 0)) || sleep "$BETWEEN"
         "clip_$c"
-        # Ogni clip chiude le sue finestre appena finisce, così la seguente le
-        # riapre davvero (PhotoCraft tiene una sola istanza: lanciato di nuovo,
-        # passa il file a quella aperta invece di aprire una finestra). Tranne
-        # quando la seguente riparte da dove questa è arrivata.
+        # Each clip closes its windows as soon as it ends, so the next one
+        # really opens them again (PhotoCraft keeps a single instance: run
+        # again, it hands the file to the open one instead of opening a
+        # window). Except when the next one picks up where this one left off.
         case "$c ${clips[i + 1]:-}" in
             "2 3" | "5a 5b") ;;
             *) read -ra ws <<< "${CLIP_WS[$c]}"; for n in "${ws[@]}"; do fresh "$n"; done ;;
         esac
     done
-    log "fatto"
+    log "done"
 }
 
 main "$@"
