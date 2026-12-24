@@ -56,11 +56,27 @@ func (h *autotileHandler) HandleWindow(ctx *WindowContext) error {
 		return nil
 	}
 	switch ctx.Info.Change {
-	case WinClose:
-		return h.flattenAutoTabbed(ctx)
-	case WinNew, WinFocus, WinMove, WinFloating:
+	case WinClose, WinNew, WinFocus, WinMove, WinFloating:
 	default:
 		return nil
+	}
+	// Before, so that the split direction is set on the one container that is
+	// going to stay; and after, because setting it may turn H[V[window]] into
+	// H[H[window]]. The tree is cached: when there is nothing to do the second
+	// pass costs nothing.
+	if err := h.collapseChains(ctx); err != nil {
+		return err
+	}
+	if err := h.arrange(ctx); err != nil {
+		return err
+	}
+	return h.collapseChains(ctx)
+}
+
+// arrange does the actual tiling for an event: see autotileHandler.
+func (h *autotileHandler) arrange(ctx *WindowContext) error {
+	if ctx.Info.Change == WinClose {
+		return h.flattenAutoTabbed(ctx)
 	}
 
 	isNew := ctx.Info.Change == WinNew
@@ -106,8 +122,9 @@ func (h *autotileHandler) HandleWindow(ctx *WindowContext) error {
 	// is the whole point: without it Sway would not split *this* window when
 	// the next one opens, it would add another sibling and squeeze everything
 	// on the workspace. Once wrapped the window has no siblings any more, so
-	// the same command on the next focus event is a no-op: this settles rather
-	// than nesting deeper and deeper.
+	// the same command on the next focus event is a no-op. The siblings of the
+	// wrapper can still go away and leave its parent with nothing else in it:
+	// collapseChains sees to those.
 	if len(parent.Nodes) == 1 && parent.Layout == split {
 		return nil
 	}
@@ -250,6 +267,74 @@ func (h *autotileHandler) flattenAutoTabbed(ctx *WindowContext) error {
 		}
 	}
 	return nil
+}
+
+// collapseChains removes the containers that wrap a single window more than
+// once in the same direction, as in H[H[H[window]]], leaving one of them.
+//
+// They come from wrapping the focused window (see arrange): once its
+// siblings are moved away or closed, the container they were all in holds just
+// the wrapper. Neither Sway nor the wrapping itself ever removes it, so they
+// pile up as windows are moved around.
+func (h *autotileHandler) collapseChains(ctx *WindowContext) error {
+	tree, err := ctx.Tree()
+	if err != nil {
+		return fmt.Errorf("get_tree: %w", err)
+	}
+	for _, id := range findChains(tree, nil, nil) {
+		ctx.Log.Debug("removing redundant containers", "con_id", id)
+		if err := ctx.Command(fmt.Sprintf("[con_id=%s] split none", id)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// findChains returns, for each chain under n, the node to send `split none`
+// to. single holds the ancestors of n, outermost first, up to the nearest one
+// with more than one child; chains collects the result.
+//
+// `split none` removes every ancestor of the node it is sent to until it meets
+// one with siblings, whatever its layout. Sent to the innermost container it
+// leaves that one in place; right under a workspace, which is not a container
+// and cannot be removed, it has to be sent to the window instead. A tabbed or
+// stacked container on the way would be lost too, and those are the user's, so
+// such chains are left alone.
+func findChains(n *Node, single []*Node, chains []NodeID) []NodeID {
+	if n.NodeType == "workspace" {
+		if workspaceName(n) == maximizeStash {
+			// The maximize handler remembers the containers parked here by id.
+			return chains
+		}
+		single = nil
+	}
+	if len(n.Nodes) == 0 {
+		if n.NodeType != "con" || len(single) < 2 {
+			return chains
+		}
+		inner, outer := single[len(single)-1], single[len(single)-2]
+		if inner.Layout != outer.Layout {
+			return chains
+		}
+		for _, c := range single {
+			if c.Layout != "splith" && c.Layout != "splitv" {
+				return chains
+			}
+		}
+		if outer.NodeType == "workspace" {
+			return append(chains, n.ID)
+		}
+		return append(chains, inner.ID)
+	}
+	if len(n.Nodes) == 1 {
+		single = append(single, n)
+	} else {
+		single = nil
+	}
+	for i := range n.Nodes {
+		chains = findChains(&n.Nodes[i], single, chains)
+	}
+	return chains
 }
 
 // findFocusedLeaf returns the focused window along with its parent container.
