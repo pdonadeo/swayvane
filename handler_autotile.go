@@ -94,7 +94,7 @@ func (h *autotileHandler) arrange(ctx *WindowContext) error {
 		return fmt.Errorf("get_tree: %w", err)
 	}
 	node, parent := findFocusedLeaf(tree)
-	if node == nil || parent == nil {
+	if node == nil || parent == nil || onStash(tree, node.ID) {
 		return nil
 	}
 
@@ -162,7 +162,7 @@ func (h *autotileHandler) placeNewWindow(ctx *WindowContext) error {
 		return fmt.Errorf("get_tree: %w", err)
 	}
 	node, parent := findNodeByID(tree, ctx.Info.Container.ID)
-	if node == nil || parent == nil {
+	if node == nil || parent == nil || onStash(tree, node.ID) {
 		return nil
 	}
 	if node.NodeType == "floating_con" || node.FullscreenMode != 0 {
@@ -245,8 +245,8 @@ func (h *autotileHandler) flattenAutoTabbed(ctx *WindowContext) error {
 			delete(h.autoTabbed, id) // the user has changed it: not ours any more
 			continue
 		}
-		if len(node.Nodes) != 1 {
-			continue
+		if len(node.Nodes) != 1 || onStash(tree, id) {
+			continue // on the stash, the other window may just be maximized
 		}
 		// The command has to name a window, so a lone child that is itself a
 		// container leaves nothing to aim at: naming a window inside it would
@@ -335,6 +335,19 @@ func findChains(n *Node, single []*Node, chains []NodeID) []NodeID {
 		chains = findChains(&n.Nodes[i], single, chains)
 	}
 	return chains
+}
+
+// onStash tells whether a node is on the workspace the maximize handler parks
+// windows on. It expects to find them as it left them, containers and layouts
+// included, so nothing there is to be touched, even when the user goes and has
+// a look.
+func onStash(tree *Node, id NodeID) bool {
+	for _, n := range ancestorPath(tree, id) {
+		if n.NodeType == "workspace" {
+			return workspaceName(n) == maximizeStash
+		}
+	}
+	return false
 }
 
 // findFocusedLeaf returns the focused window along with its parent container.
